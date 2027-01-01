@@ -22,9 +22,12 @@ SOFTWARE.
 
 ---
 
-This license covers the code in this repository only. DOOM, its executable, its
-DLLs and its data are the property of their respective owners and are not part
-of this project. Code generated from the game's code by the build must never be
-redistributed.
+This license covers the code in this repository only. The games it is used
+with, their executables and their data are the property of their respective
+owners and are not part of this project. Code generated from a game's executable
+must never be redistributed.
 
-Third-party components are listed in framework/LICENSE.
+Third-party components:
+- third_party/vulkan: the Vulkan headers, Copyright The Khronos Group Inc.,
+  Apache-2.0 OR MIT.
+- mac32/third_party/stb_vorbis.c: by Sean Barrett, public domain.
