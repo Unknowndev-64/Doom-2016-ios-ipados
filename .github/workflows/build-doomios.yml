@@ -1,0 +1,91 @@
+name: Build DoomiOS Unsigned IPA (Entitled)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 120
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Free up disk space
+        run: |
+          rm -rf ~/Library/Developer/CoreSimulator/Caches || true
+          df -h
+
+      - name: Download Windows binaries from private release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          rm -rf "$HOME/doom_game"
+          mkdir -p "$HOME/doom_game"
+          gh release download bins-v1 -p "doom_bins.zip" -D "$HOME/doom_game"
+          unzip -o "$HOME/doom_game/doom_bins.zip" -d "$HOME/doom_game"
+          rm -f "$HOME/doom_game/doom_bins.zip"
+          BIN_DIR="$HOME/doom_game"
+          if [ -d "$HOME/doom_game/doom_bins" ]; then
+            BIN_DIR="$HOME/doom_game/doom_bins"
+          fi
+          ln -sf "$BIN_DIR/DOOMx64vk.exe" orig.exe
+          ln -sf "$BIN_DIR/superscriptx64.dll" orig_superscript.dll
+          ln -sf "$BIN_DIR/bink2w64.dll" orig_bink.dll
+          ls -la orig.exe orig_superscript.dll orig_bink.dll
+          shasum -a 256 -c docs/game.sha256
+
+      - name: Install toolchain
+        run: |
+          brew install llvm libclc spirv-llvm-translator spirv-tools spirv-headers bison meson ninja pkg-config xcodegen python@3.12
+          export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+          xcrun --sdk iphoneos --show-sdk-path
+          /opt/homebrew/opt/python@3.12/bin/python3.12 -m venv .venv
+          .venv/bin/pip install --upgrade pip
+          .venv/bin/pip install capstone==5.0.6 "lief>=0.16.6,<1.0"
+
+      - name: Translate and compile
+        run: |
+          export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+          export PATH="/opt/homebrew/opt/llvm/bin:/opt/homebrew/opt/bison/bin:$PATH"
+          make gen
+          .venv/bin/python framework/tools/recomp64.py orig_superscript.dll gen_superscript_ios --module superscriptx64 --rebase 155000000
+          .venv/bin/python framework/tools/recomp64.py orig_bink.dll gen_bink_ios --module bink2w64 --rebase 156000000 --no-abi-trim
+          bash ios/scripts/build-kosmickrisp-ios.sh
+          make -f ios/Makefile libs -j3
+          python3 ios/scripts/gen_display_ios.py .
+          python3 ios/scripts/ios_files.py
+          python3 ios/scripts/ios_pad.py
+          bash ios/scripts/build_assists.sh
+          (cd ios/app && xcodegen generate)
+
+      - name: Build and ad-hoc sign IPA with entitlements
+        run: |
+          export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+          xcodebuild \
+            -project ios/app/DOOM.xcodeproj \
+            -scheme DOOM \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build/derived \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            clean build
+          mkdir -p Payload
+          cp -r build/derived/Build/Products/Release-iphoneos/DOOM.app Payload/
+          codesign --force --sign - \
+            --entitlements ios/app/DOOM.entitlements \
+            Payload/DOOM.app
+          codesign -d --entitlements :- Payload/DOOM.app
+          zip -r DOOMiOS-unsigned.ipa Payload
+
+      - name: Upload unsigned IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DOOMiOS-unsigned-ipa
+          path: DOOMiOS-unsigned.ipa
+          if-no-files-found: error
